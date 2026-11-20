@@ -480,6 +480,41 @@ def test_apply_persists_shelves_with_the_flag_still_off(world, tmp_path, capsys)
 
 
 @db
+def test_reset_drops_the_users_shelves_before_building(world, tmp_path, capsys):
+    """A run whose model calls failed leaves wrong shelves; ``--reset`` rebuilds from none."""
+    base = ["--user-id", str(world["user"]), "--apply", "--yes", "--n", "8"]
+    assert sa.main([*base, "--out", str(tmp_path / "first.csv")]) == 0
+    first = fx.sql("SELECT id FROM shelves ORDER BY id")
+    assert first
+    capsys.readouterr()
+    assert sa.main([*base, "--out", str(tmp_path / "second.csv"), "--reset"]) == 0
+    assert f"Removed {len(first)} existing shelves" in capsys.readouterr().out
+    assert fx.sql("SELECT name, n_pages FROM shelves ORDER BY name") == [
+        ("Alpha Shelf", 6),
+        ("Beta Shelf", 5),
+    ]
+    assert not {r[0] for r in fx.sql("SELECT id FROM shelves")} & {r[0] for r in first}
+    assert fx.sql("SELECT COUNT(*) FROM shelf_pages")[0][0] == 11
+
+
+@db
+def test_reset_is_refused_once_the_flag_is_on(world, tmp_path, monkeypatch, capsys):
+    """With the flag on, clusters are built from shelves and keep their ids."""
+    base = ["--user-id", str(world["user"]), "--apply", "--yes", "--n", "8"]
+    assert sa.main([*base, "--out", str(tmp_path / "first.csv")]) == 0
+    before = fx.sql("SELECT id FROM shelves ORDER BY id")
+    monkeypatch.setattr(settings, "label_first_enabled", True)
+    assert sa.main([*base, "--out", str(tmp_path / "second.csv"), "--reset"]) == 2
+    assert "LABEL_FIRST_ENABLED" in capsys.readouterr().err
+    assert fx.sql("SELECT id FROM shelves ORDER BY id") == before
+
+
+def test_reset_needs_apply(tmp_path):
+    with pytest.raises(SystemExit):
+        sa.main(["--user-id", "1", "--out", str(tmp_path / "s.csv"), "--reset"])
+
+
+@db
 def test_apply_maintain_runs_one_pass_without_the_flag(world, tmp_path, monkeypatch):
     calls = []
     from backend.services import shelf_service

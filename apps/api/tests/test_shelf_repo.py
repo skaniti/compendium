@@ -155,3 +155,21 @@ def test_weekly_maintenance_on_db_store_merges(monkeypatch):
         (want / np.linalg.norm(want)).tolist()
     )
     assert ss.weekly_maintenance(uid, ask_merge=lambda x, y: True, embed=None)["merged"] == 0
+
+
+def test_delete_shelves_removes_one_users_shelves_pages_and_strings():
+    uid, other = _user(), user_repo.create_user("other@example.test", name="Other")["id"]
+    a = shelf_repo.create_shelf(uid, "A shelf", "home", [1.0, 0.0])
+    b = shelf_repo.create_shelf(uid, "B shelf", "home", [0.0, 1.0])
+    shelf_repo.update_shelf(a["id"], status="merged", merged_into=b["id"])
+    kept = shelf_repo.create_shelf(other, "Kept shelf", "home", None)
+    (cid,) = _content(1)
+    shelf_repo.upsert_shelf_page(b["id"], cid, uid, "a subtopic", "create", 1.0)
+    shelf_repo.set_shelf_string(uid, "a subtopic", b["id"])
+    shelf_repo.set_shelf_string(other, "a subtopic", kept["id"])
+
+    assert shelf_repo.delete_shelves(uid) == 2
+    assert shelf_repo.get_shelves(uid, status=None) == []
+    assert shelf_repo.get_shelf_pages(uid) == {}
+    assert shelf_repo.get_shelf_string(uid, "a subtopic") is None
+    assert shelf_repo.get_shelf_string(other, "a subtopic") == kept["id"]

@@ -214,6 +214,13 @@ def repoint_shelf_strings(from_id: int, to_id: int) -> int:
         return cur.rowcount
 
 
+def delete_shelves(user_id: int) -> int:
+    """Delete every shelf of the user; their pages and strings go with them (cascade)."""
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM shelves WHERE user_id = %s", (user_id,))
+        return cur.rowcount
+
+
 def recount_shelves(user_id: int) -> None:
     """Set ``n_pages`` of every shelf of the user from ``shelf_pages``."""
     with get_conn() as conn, conn.cursor() as cur:

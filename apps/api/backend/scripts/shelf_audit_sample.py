@@ -15,7 +15,9 @@ shelf?" is counted and, in the dry run, becomes its own shelf). ``--apply``
 persists the shelves (one model call per ambiguous string, cost events
 recorded) and draws the sample from the persisted shelves; ``--maintain`` also
 runs one merge/split pass first. Neither needs ``LABEL_FIRST_ENABLED``, so the
-audit can happen before the flag is turned on.
+audit can happen before the flag is turned on. ``--reset`` deletes the user's
+existing shelves before building (for a run whose model calls failed, which
+leaves one shelf per unanswered string); it is refused once the flag is on.
 
 The sheet and the key contain real page titles and URLs: ``--out`` must be
 outside the repository, an existing file is never overwritten without
@@ -382,12 +384,13 @@ def format_score(s: dict) -> str:
 # -- main -------------------------------------------------------------------
 
 
-def _confirm(n_items: int) -> bool:
+def _confirm(n_items: int, *, reset: bool = False) -> bool:
     if not sys.stdin.isatty():
         print("stdin is not a TTY: refusing to apply without --yes", file=sys.stderr)
         return False
+    first = "Delete this user's existing shelves, then write" if reset else "Write"
     return input(
-        f"Write shelves for {n_items} labelled pages to the database now? [y/N] "
+        f"{first} shelves for {n_items} labelled pages to the database now? [y/N] "
     ).strip().lower() in {"y", "yes"}
 
 
@@ -412,12 +415,19 @@ def run_sample(args) -> int:
         from backend.db import shelf_repo
         from backend.services import shelf_service
 
-        placed = shelf_repo.get_shelf_pages(args.user_id)
+        if args.reset and shelf_service._enabled():
+            raise ValueError(
+                "--reset is refused while LABEL_FIRST_ENABLED is on: clusters are built from "
+                "the shelves it would delete"
+            )
+        placed = {} if args.reset else shelf_repo.get_shelf_pages(args.user_id)
         unshelved = sum(1 for c in pool_in if c.content_id not in placed)
         print(f"Not yet shelved       : {unshelved}")
-        if not args.yes and not _confirm(unshelved):
+        if not args.yes and not _confirm(unshelved, reset=args.reset):
             print("Aborted; nothing written.")
             return 1
+        if args.reset:
+            print(f"Removed {shelf_repo.delete_shelves(args.user_id)} existing shelves")
         res = shelf_service.assign_all_unshelved(args.user_id, force=True)
         print(f"Shelved: {res}")
         if args.maintain:
@@ -472,6 +482,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--maintain", action="store_true", help="with --apply: run one merge/split pass first"
     )
+    ap.add_argument(
+        "--reset",
+        action="store_true",
+        help="with --apply: delete the user's existing shelves first (refused once the flag is on)",
+    )
     ap.add_argument("--yes", action="store_true", help="skip the confirmation prompt")
     ap.add_argument("--overwrite", action="store_true", help="replace existing sheet/key files")
     ap.add_argument("--score", help="marked sheet to score (needs --key)")
@@ -486,6 +501,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--user-id and --out are required (or use --score/--key)")
     if args.maintain and not args.apply:
         ap.error("--maintain needs --apply")
+    if args.reset and not args.apply:
+        ap.error("--reset needs --apply")
     try:
         return run_sample(args)
     except ValueError as exc:
