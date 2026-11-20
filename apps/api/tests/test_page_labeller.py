@@ -89,7 +89,7 @@ def test_labeller_request_matches_the_installed_sdk(model):
         real.bind(**kwargs)  # TypeError on an unknown parameter
         sent.update(kwargs)
         return SimpleNamespace(
-            content=[SimpleNamespace(text='{"items": []}')],
+            content=[SimpleNamespace(type="text", text='{"items": []}')],
             usage=SimpleNamespace(input_tokens=1, output_tokens=1),
         )
 
@@ -109,6 +109,34 @@ def test_labeller_request_matches_the_installed_sdk(model):
     assert sent["output_config"]["format"]["type"] == "json_schema"
 
 
+def _anthropic_reply(*blocks):
+    async def create(**kwargs):
+        return SimpleNamespace(
+            content=list(blocks),
+            usage=SimpleNamespace(input_tokens=1, output_tokens=1),
+            stop_reason="end_turn",
+        )
+
+    svc = LLMService()
+    svc._anthropic_client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    return asyncio.run(svc._complete_anthropic("user text", "claude-haiku-5-5", 0, 40, None))
+
+
+def test_anthropic_reply_that_opens_with_thinking_yields_its_text():
+    """Thinking is on by default on current models, so text is not always block 0."""
+    reply = _anthropic_reply(
+        SimpleNamespace(type="thinking", thinking=""),
+        SimpleNamespace(type="text", text="yes"),
+    )
+    assert reply.content == "yes"
+
+
+def test_anthropic_reply_with_no_text_block_is_empty_not_an_error():
+    """Thinking can use up ``max_tokens`` before any text; callers see ""."""
+    reply = _anthropic_reply(SimpleNamespace(type="thinking", thinking=""))
+    assert reply.content == ""
+
+
 def _anthropic_service(captured):
     svc = LLMService.__new__(LLMService)
     svc._openai_client = None
@@ -117,7 +145,7 @@ def _anthropic_service(captured):
     async def create(**kwargs):
         captured.append(kwargs)
         return SimpleNamespace(
-            content=[SimpleNamespace(text="{}")],
+            content=[SimpleNamespace(type="text", text="{}")],
             usage=SimpleNamespace(input_tokens=1000, output_tokens=200),
         )
 

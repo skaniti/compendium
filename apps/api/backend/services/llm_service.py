@@ -134,6 +134,15 @@ class LLMResponse(BaseModel):
         return self.content
 
 
+def anthropic_no_thinking(model: str) -> dict:
+    """``thinking`` value for a short call that must answer without thinking.
+
+    Haiku otherwise spends unasked thinking tokens and can hit ``max_tokens``
+    before any text; Sonnet rejects ``disabled`` and takes ``between_tools``.
+    """
+    return {"type": "disabled"} if "haiku" in model else {"type": "between_tools"}
+
+
 class LLMService:
     """
     Unified LLM service supporting multiple providers.
@@ -417,8 +426,20 @@ class LLMService:
 
         response = await self._anthropic_client.messages.create(**kwargs)
 
+        # Thinking is on by default on current models, so a reply can open
+        # with ``thinking`` blocks; the answer is the text blocks.
+        text_content = "".join(
+            b.text for b in response.content if getattr(b, "type", None) == "text"
+        )
+        if not text_content:
+            logger.warning(
+                "anthropic reply from %s had no text block (stop_reason=%s)",
+                model,
+                getattr(response, "stop_reason", None),
+            )
+
         return LLMResponse(
-            content=response.content[0].text,
+            content=text_content,
             model=model,
             provider=LLMProvider.ANTHROPIC,
             input_tokens=response.usage.input_tokens,

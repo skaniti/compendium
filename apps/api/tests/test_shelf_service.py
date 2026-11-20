@@ -313,6 +313,51 @@ def test_shelf_model_call_has_a_timeout(monkeypatch):
 # ── cost of the model asks is recorded as a cost event ────────────────────
 
 
+@pytest.mark.parametrize(
+    "model, thinking",
+    [
+        ("claude-haiku-5-5", {"type": "disabled"}),
+        ("claude-sonnet-5-5", {"type": "between_tools"}),
+    ],
+)
+def test_shelf_model_call_does_not_think_and_reads_the_text_block(monkeypatch, model, thinking):
+    """The real request shape: no thinking, and the answer is the text block.
+
+    The other tests replace ``_complete_blocking``; this one runs it against a
+    fake client bound to the installed SDK's signature. A reply that opens with
+    a thinking block is what the first production run got back.
+    """
+    import inspect
+
+    import anthropic
+
+    from backend.services import llm_service
+
+    real = inspect.signature(anthropic.AsyncAnthropic(api_key="test").messages.create)
+    sent = {}
+
+    async def create(**kwargs):
+        real.bind(**kwargs)  # TypeError on an unknown parameter
+        sent.update(kwargs)
+        return SimpleNamespace(
+            content=[
+                SimpleNamespace(type="thinking", thinking=""),
+                SimpleNamespace(type="text", text=" Yes"),
+            ],
+            usage=SimpleNamespace(input_tokens=120, output_tokens=3),
+        )
+
+    svc = llm_service.LLMService()
+    svc._anthropic_client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    monkeypatch.setattr(llm_service, "LLMService", lambda: svc)
+    monkeypatch.setattr(ss.settings, "label_model", model, raising=False)
+
+    res = ss._complete_blocking("Same topic? Answer yes or no.")
+    assert res[0] == "Yes"
+    assert sent["thinking"] == thinking
+    assert sent["model"] == model
+
+
 def _completion(text, cost, tin, tout):
     out = ss._Completion((text, cost))
     out.input_tokens, out.output_tokens = tin, tout

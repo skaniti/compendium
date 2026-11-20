@@ -501,12 +501,19 @@ class _Completion(tuple):
 def _complete_blocking(prompt: str) -> tuple[str, float]:
     """One short model call from sync code; returns (text, cost_usd)."""
     from backend.services.clustering_service import _run_coro_blocking
-    from backend.services.llm_service import LLMService
+    from backend.services import llm_service
 
     model = getattr(settings, "label_model", "claude-haiku-5-5")
+    # No thinking: at max_tokens=40 it would use up the reply before any text.
     resp = _run_coro_blocking(
         asyncio.wait_for(
-            LLMService().complete(prompt, model=model, temperature=0, max_tokens=40),
+            llm_service.LLMService().complete(
+                prompt,
+                model=model,
+                temperature=0,
+                max_tokens=40,
+                extra_kwargs={"thinking": llm_service.anthropic_no_thinking(model)},
+            ),
             timeout=LLM_TIMEOUT_S,
         )
     )

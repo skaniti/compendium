@@ -430,10 +430,11 @@ def _extra_kwargs(model: str) -> dict:
     Haiku otherwise spends ~1.7k unasked thinking tokens and hits max_tokens;
     Sonnet rejects ``disabled`` and takes ``between_tools`` (analyst's note).
     """
-    thinking = {"type": "disabled"} if "haiku" in model else {"type": "between_tools"}
+    from backend.services.llm_service import anthropic_no_thinking
+
     return {
         "output_config": {"format": {"type": "json_schema", "schema": BATCH_SCHEMA}},
-        "thinking": thinking,
+        "thinking": anthropic_no_thinking(model),
     }
 
 
